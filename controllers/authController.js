@@ -1,6 +1,6 @@
-// Controlador de autenticación: gestiona el registro de nuevos usuarios.
+// Controlador de autenticación: gestiona el registro y el inicio de sesión.
 // Se apoya en la validación de contraseñas, el modelo de User, bcrypt para
-// cifrar la contraseña y signToken para emitir el JWT de sesión.
+// cifrar/comparar contraseñas y signToken para emitir el JWT de sesión.
 import { validatePassword } from "../utils/passwordValidator.js";
 import User from "../models/User.js";
 import bcrypt from "bcrypt";
@@ -142,6 +142,126 @@ export const registerUser = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "An unexpected error occurred while creating your account.",
+    });
+  }
+};
+
+/* -------- Login User -------- */
+/**
+ * Autentica a un usuario existente con email y contraseña.
+ * Flujo: validar el cuerpo -> normalizar el email -> buscar el usuario
+ * incluyendo el hash -> comparar con bcrypt -> devolver un JWT.
+ * Errores: 400 (datos inválidos), 401 (email no registrado, cuenta sin
+ * contraseña o contraseña incorrecta), 500 (fallo inesperado).
+ * Nota: los mensajes de 401 son específicos, por lo que distinguen si el
+ * email existe; un enfoque más seguro sería usar un mensaje genérico.
+ */
+export const loginUser = async (req, res) => {
+  try {
+    // Extraemos las credenciales del cuerpo (JSON) de la solicitud.
+    const { email, password } = req.body;
+
+    // --- 1. Validación de tipos ---
+    // Evitamos aplicar métodos de string o pasar valores inválidos a la BD.
+    if (typeof email !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Email must be a valid string.",
+      });
+    }
+
+    if (typeof password !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be a valid string.",
+      });
+    }
+
+    // --- 2. Validación de campos obligatorios ---
+    // No se hace trim() de la contraseña: los espacios pueden ser parte válida
+    // de la contraseña elegida al registrarse.
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: "Email is required.",
+      });
+    }
+
+    if (!password) {
+      return res.status(400).json({
+        success: false,
+        message: "Password is required.",
+      });
+    }
+
+    // --- 3. Normalización del email ---
+    // Igual que en registerUser: minúsculas y sin espacios para que la
+    // búsqueda coincida con el email almacenado de forma normalizada.
+    const normalizedEmail = email.toLowerCase().trim();
+
+    // --- 4. Búsqueda del usuario incluyendo el hash de la contraseña ---
+    // El esquema de User define password con select: false para no devolverlo
+    // por defecto; "+password" lo incluye expresamente solo en esta consulta,
+    // ya que bcrypt.compare lo necesita para verificar la contraseña.
+    const user = await User.findOne({ email: normalizedEmail }).select(
+      "+password",
+    );
+
+    // 401 Unauthorized: no existe ninguna cuenta con ese email.
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: "No account was found with the provided email address.",
+      });
+    }
+
+    // Protección para cuentas sin autenticación por contraseña (por ejemplo,
+    // creadas mediante otro proveedor): evita comparar contra un valor vacío.
+    if (!user.password) {
+      return res.status(401).json({
+        success: false,
+        message: "Password authentication is not available for this account.",
+      });
+    }
+
+    // --- 5. Verificación de la contraseña ---
+    // bcrypt.compare cifra la contraseña recibida usando la sal guardada en el
+    // hash y compara ambos hashes; devuelve true solo si coinciden.
+    const isMatch = await bcrypt.compare(password, user.password);
+
+    // 401 Unauthorized: la contraseña no coincide con la del usuario.
+    if (!isMatch) {
+      return res.status(401).json({
+        success: false,
+        message: "The password you entered is incorrect.",
+      });
+    }
+
+    // --- 6. Generación del token de sesión ---
+    // Mismo JWT que en el registro (id, email y name), firmado con JWT_SECRET.
+    const token = signToken(user);
+
+    // --- 7. Respuesta de éxito ---
+    // 200 OK: devolvemos el token y solo los datos públicos del usuario,
+    // excluyendo siempre el hash de la contraseña.
+    return res.status(200).json({
+      success: true,
+      message: "You have logged in successfully.",
+      token,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+      },
+    });
+  } catch (error) {
+    // Logueamos el error en el servidor para depurar, sin exponer detalles
+    // internos (BD, secretos, etc.) en la respuesta al cliente.
+    console.error("Login User Error:", error?.stack || error?.message || error);
+
+    return res.status(500).json({
+      success: false,
+      message: "An unexpected error occurred while logging in.",
     });
   }
 };
