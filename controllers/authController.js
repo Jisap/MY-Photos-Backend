@@ -1,4 +1,5 @@
-// Controlador de autenticación: gestiona el registro y el inicio de sesión.
+// Controlador de autenticación: registro, inicio de sesión y consulta del
+// perfil del usuario autenticado.
 // Se apoya en la validación de contraseñas, el modelo de User, bcrypt para
 // cifrar/comparar contraseñas y signToken para emitir el JWT de sesión.
 import { validatePassword } from "../utils/passwordValidator.js";
@@ -267,10 +268,23 @@ export const loginUser = async (req, res) => {
 };
 
 /* -------- Get Current User -------- */
+/**
+ * Devuelve los datos del usuario autenticado ("perfil actual").
+ * Requiere un middleware previo que verifique el JWT de la cabecera y
+ * coloque el payload decodificado en req.user (con el campo `id` que genera
+ * signToken en utils/token.js).
+ * Errores: 404 (la cuenta ya no existe), 500 (fallo inesperado).
+ */
 export const getMe = async (req, res) => {
   try {
+    // Buscamos en la BD el documento completo a partir del id del token,
+    // en lugar de fiarnos únicamente de los datos del payload del JWT: así
+    // se devuelve el estado actual del perfil.
+    // El "?." evita lanzar un TypeError si req.user no está definido.
     const user = await User.findById(req.user?.id);
 
+    // 404 Not Found: el token era válido, pero la cuenta fue eliminada
+    // después de emitirlo (o el id no corresponde a ningún usuario).
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -278,12 +292,17 @@ export const getMe = async (req, res) => {
       });
     }
 
+    // 200 OK: se devuelve el documento de usuario completo. Es seguro
+    // hacerlo directamente porque password tiene select: false en el modelo
+    // User, por lo que el hash nunca se incluye en la consulta.
     return res.status(200).json({
       success: true,
       message: "Your profile has been retrieved successfully.",
       user,
     });
   } catch (error) {
+    // Registramos el stack en el servidor y devolvemos un mensaje genérico
+    // para no exponer detalles internos al cliente.
     console.error(
       "Get Current User Error:",
       error?.stack || error?.message || error,
