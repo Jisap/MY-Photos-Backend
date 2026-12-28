@@ -118,3 +118,81 @@ export const uploadMedia = async (req, res) => {
     });
   }
 };
+
+/* -------- Get Media -------- */
+/**
+ * Lista los medios del usuario autenticado (excluye los que están en papelera).
+ * Requiere middleware de auth que exponga `req.user.id`.
+ * Filtros opcionales por query: `favorite=true`, `type=image|video`, `q` (busca
+ * por título u objetos detectados, case-insensitive).
+ * Devuelve la lista ordenada por fecha (desc) y contadores (total/imagenes/videos)
+ * calculados sobre el resultado filtrado.
+ */
+export const getMedia = async (req, res) => {
+  try {
+    // Filtros base: solo medios del dueño y que no estén en papelera.
+    const { favorite, q, type } = req.query;
+    const filter = { owner: req.user?.id, isTrash: false };
+
+    // Filtro opcional: solo favoritos.
+    if (favorite === "true") {
+      filter.isFavorite = true;
+    }
+
+    // Filtro opcional: por tipo de medio.
+    if (type === "video" || type === "image") {
+      filter.mediaType = type;
+    }
+
+    // Búsqueda opcional por texto: título u objetos detectados (regex, sin mayús/minús).
+    if (q && typeof q === "string" && q.trim()) {
+      const searchTerm = q.trim();
+
+      filter.$or = [
+        { title: { $regex: searchTerm, $options: "i" } },
+        { objects: { $regex: searchTerm, $options: "i" } },
+      ];
+    }
+
+    // Consulta ordenada por más reciente primero.
+    const media = await Media.find(filter).sort({ createdAt: -1 });
+
+    // Contadores calculados sobre el conjunto ya filtrado.
+    const counts = media.reduce(
+      (result, item) => {
+        result.totalMedia++;
+
+        if (item.mediaType === "image") {
+          result.totalImages++;
+        } else if (item.mediaType === "video") {
+          result.totalVideos++;
+        }
+
+        return result;
+      },
+      {
+        totalMedia: 0,
+        totalImages: 0,
+        totalVideos: 0,
+      },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message:
+        media.length === 0
+          ? "No media found."
+          : "Media retrieved successfully.",
+      counts,
+      media,
+    });
+  } catch (error) {
+    // Log en servidor para depuración; respuesta genérica al cliente.
+    console.error("Get Media Error:", error?.stack || error?.message || error);
+
+    return res.status(500).json({
+      success: false,
+      message: "An unexpected error occurred while retrieving your media.",
+    });
+  }
+};
