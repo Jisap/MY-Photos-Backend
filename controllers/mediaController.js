@@ -486,3 +486,56 @@ export const getStorageStats = async (req, res) => {
     });
   }
 };
+
+/* -------- Empty Trash -------- */
+export const emptyTrash = async (req, res) => {
+  try {
+    const trashedMedia = await Media.find({
+      owner: req.user?.id,
+      isTrash: true,
+    });
+
+    for (const item of trashedMedia) {
+      try {
+        await imagekit.files.delete(item.fileId);
+      } catch (error1) {
+        if (error1?.status === 404) {
+          console.warn(
+            `[ImageKit] File not found. Continuing database cleanup: ${item.fileId}`,
+          );
+        } else {
+          console.error("[ImageKit] File deletion failed:", error1?.message);
+
+          throw error1;
+        }
+      }
+
+      await Album.updateMany(
+        { photos: item._id },
+        { $pull: { photos: item._id } },
+      );
+
+      await item.deleteOne();
+    }
+
+    return res.status(200).json({
+      success: true,
+      message:
+        trashedMedia.length === 0
+          ? "Your trash is already empty."
+          : trashedMedia.length === 1
+            ? "Trash emptied successfully. Item removed."
+            : `Trash emptied successfully. ${trashedMedia.length} items removed.`,
+    });
+  } catch (error) {
+    console.error(
+      "Empty Trash Error:",
+      error?.stack || error?.message || error,
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "An unexpected error occurred while emptying your trash.",
+    });
+  }
+};
