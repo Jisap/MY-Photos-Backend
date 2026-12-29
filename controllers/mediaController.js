@@ -428,22 +428,40 @@ export const deleteMediaPermanent = async (req, res) => {
 };
 
 /* -------- Get Storage Stats -------- */
+/**
+ * Devuelve estadísticas de almacenamiento del usuario autenticado.
+ * Requiere middleware de auth que exponga `req.user.id`.
+ * Considera solo medios activos (excluye los que están en papelera) para los contadores
+ * de medios, imágenes, videos, favoritos y bytes totales; los álbumes cuentan todos los
+ * del usuario.
+ * Errores: 500 (fallo inesperado al consultar las estadísticas).
+ */
 export const getStorageStats = async (req, res) => {
   try {
+    // ID del usuario autenticado, usado para acotar todas las consultas.
     const userId = req.user?.id;
+
+    // Obtiene únicamente los medios activos (no eliminados ni en papelera).
     const activeMedia = await Media.find({ owner: userId, isTrash: false });
 
+    // Cuenta los medios marcados como favoritos dentro de los activos.
     const favoriteCount = activeMedia.filter((p) => p.isFavorite).length;
+
+    // Suma los tamaños en bytes de los medios activos (si size no existe, aporta 0).
     const totalBytes = activeMedia.reduce((sum, p) => sum + (p.size || 0), 0);
 
+    // Cuenta todos los álbumes pertenecientes al usuario.
     const albumCount = await Album.countDocuments({ owner: userId });
 
+    // Cuenta los videos activos; el resto de activos se consideran imágenes.
     const videoCount = activeMedia.filter(
       (p) => p.mediaType === "video",
     ).length;
 
+    // Deriva el número de imágenes como la diferencia entre activos y videos.
     const imageCount = activeMedia.length - videoCount;
 
+    // Responde con los contadores calculados.
     return res.status(200).json({
       success: true,
       message: "Storage statistics retrieved successfully.",
@@ -455,6 +473,7 @@ export const getStorageStats = async (req, res) => {
       albumCount,
     });
   } catch (error) {
+    // Log en servidor para depuración; respuesta genérica al cliente.
     console.error(
       "Get Storage Stats Error:",
       error?.stack || error?.message || error,
