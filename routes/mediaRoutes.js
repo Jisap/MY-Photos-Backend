@@ -10,7 +10,7 @@ import {
     toggleFavorite,
     toggleTrash,
     uploadMedia,
-} from "../controllers/mediaControllers.js";
+} from "../controllers/mediaController.js";
 
 const mediaRouter = express.Router();
 

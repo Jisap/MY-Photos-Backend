@@ -3,7 +3,7 @@ import {
     getMe,
     loginUser,
     registerUser,
-} from "../controllers/authControllers.js";
+} from "../controllers/authController.js";
 import { requireAuth } from "../middleware/auth.js";
 
 const authRouter = express.Router();

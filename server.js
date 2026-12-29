@@ -3,6 +3,7 @@ import cors from "cors"
 import "dotenv/config"
 import connectDB from "./config/db.js"
 import authRouter from "./routes/authRoutes.js"
+import mediaRouter from "./routes/mediaRoutes.js"
 
 
 
@@ -15,10 +16,11 @@ app.use(express.json({ limit: "50mb" }))
 // API Routes
 app.get("/", (_req, res) => res.send("Server is Live"))
 app.use("/api/auth", authRouter);
+app.use("/api/media", mediaRouter);
 
 app.use((error, _req, res, _next) => {
     console.error(error)
-    res.status(500).json({ message: error.message || "Internal Server Error!" })
+    res.status(error.status || 500).json({ message: error.message || "Internal Server Error!" })
 })
 
 const port = process.env.PORT || 3000
