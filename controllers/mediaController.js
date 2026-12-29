@@ -258,10 +258,21 @@ export const toggleFavorite = async (req, res) => {
 };
 
 /* -------- Toggle Trash -------- */
+/**
+ * Mueve un medio a la papelera o lo restaura, según el valor de `restore`.
+ * Requiere middleware de auth que exponga `req.user.id` y el parámetro de ruta `id`.
+ * Espera en el body: `restore` (boolean). `restore=true` restaura, `restore=false` envía a papelera.
+ * Flujo: validar ObjectId -> validar body -> buscar medio por id y dueño -> evitar cambios redundantes
+ * -> actualizar isTrash/trashedAt -> guardar.
+ * Errores: 400 (ID inválido o restore no booleano), 404 (medio no encontrado/no pertenece al usuario),
+ * 500 (fallo inesperado).
+ */
 export const toggleTrash = async (req, res) => {
   try {
+    // ID del medio recibido por parámetro de ruta.
     const { id } = req.params;
 
+    // Valida que el ID tenga formato de ObjectId válido de MongoDB.
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -269,8 +280,10 @@ export const toggleTrash = async (req, res) => {
       });
     }
 
+    // `restore` indica la acción deseada: true = restaurar, false = mover a papelera.
     const { restore } = req.body || {};
 
+    // Valida que `restore` sea booleano para evitar estados ambiguos.
     if (typeof restore !== "boolean") {
       return res.status(400).json({
         success: false,
@@ -278,8 +291,10 @@ export const toggleTrash = async (req, res) => {
       });
     }
 
+    // Busca el medio por ID asegurando que pertenezca al usuario autenticado.
     const item = await Media.findOne({ _id: id, owner: req.user?.id });
 
+    // Si no existe o no pertenece al usuario, responde 404.
     if (!item) {
       return res.status(404).json({
         success: false,
@@ -287,6 +302,7 @@ export const toggleTrash = async (req, res) => {
       });
     }
 
+    // Si el estado solicitado ya coincide con el actual, evita una escritura innecesaria.
     if (item.isTrash === !restore) {
       return res.status(200).json({
         success: true,
@@ -297,11 +313,14 @@ export const toggleTrash = async (req, res) => {
       });
     }
 
+    // Actualiza el estado de papelera y la marca de tiempo asociada.
     item.isTrash = !restore;
     item.trashedAt = restore ? null : new Date();
 
+    // Persiste los cambios en la base de datos.
     await item.save();
 
+    // Responde con el estado actualizado del medio.
     return res.status(200).json({
       success: true,
       message: restore
@@ -310,6 +329,7 @@ export const toggleTrash = async (req, res) => {
       media: item,
     });
   } catch (error) {
+    // Log en servidor para depuración; respuesta genérica al cliente.
     console.error(
       "Toggle Trash Error:",
       error?.stack || error?.message || error,
