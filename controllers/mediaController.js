@@ -2,7 +2,7 @@ import { imagekit, toFile } from "../config/imageKit.js";
 import { imagekitUrlEndpoint, projectName } from "../config/env.js";
 import Media from "../models/Media.js";
 //import Album from "../models/Album.js";
-//import mongoose from "mongoose";
+import mongoose from "mongoose";
 
 /* -------- Upload Media -------- */
 /**
@@ -130,27 +130,29 @@ export const uploadMedia = async (req, res) => {
  */
 export const getMedia = async (req, res) => {
   try {
-    // Filtros base: solo medios del dueño y que no estén en papelera.
-    const { favorite, q, type } = req.query;
-    const filter = { owner: req.user?.id, isTrash: false };
+    // Filtros base: solo medios del dueño 
+    // y que no estén en papelera.
+    const { favorite, q, type } = req.query;                  // Desestructuración de query: favourite, q (search), type (image|video).
+    const filter = { owner: req.user?.id, isTrash: false };   // Filtro base: solo medios del dueño y que no estén en papelera.
 
     // Filtro opcional: solo favoritos.
-    if (favorite === "true") {
+    if (favorite === "true") {                                // Si favourite es true, se filtra por favourite.
       filter.isFavorite = true;
     }
 
     // Filtro opcional: por tipo de medio.
-    if (type === "video" || type === "image") {
+    if (type === "video" || type === "image") {               // Si type es video o image, se filtra por tipo de medio.
       filter.mediaType = type;
     }
 
-    // Búsqueda opcional por texto: título u objetos detectados (regex, sin mayús/minús).
-    if (q && typeof q === "string" && q.trim()) {
-      const searchTerm = q.trim();
+    // Búsqueda opcional por texto: título u objetos detectados 
+    // (regex, sin mayús/minús).
+    if (q && typeof q === "string" && q.trim()) {             // Si q es un string no vacío, se filtra por título u objetos detectados.
+      const searchTerm = q.trim();                            // Elimina espacios en blanco del string de búsqueda.
 
-      filter.$or = [
-        { title: { $regex: searchTerm, $options: "i" } },
-        { objects: { $regex: searchTerm, $options: "i" } },
+      filter.$or = [                                          // $or: operador lógico que permite buscar en múltiples campos.
+        { title: { $regex: searchTerm, $options: "i" } },     // Busca el término en el título (i = case-insensitive).
+        { objects: { $regex: searchTerm, $options: "i" } },   // Busca el término en los objetos detectados (i = case-insensitive).
       ];
     }
 
@@ -158,22 +160,22 @@ export const getMedia = async (req, res) => {
     const media = await Media.find(filter).sort({ createdAt: -1 });
 
     // Contadores calculados sobre el conjunto ya filtrado.
-    const counts = media.reduce(
-      (result, item) => {
+    const counts = media.reduce(                                // reduce(): método que aplica una función reductora a cada elemento del array, devolviendo un único valor.
+      (result, item) => {                                       // result: acumulador, item: elemento actual del array.
         result.totalMedia++;
 
-        if (item.mediaType === "image") {
+        if (item.mediaType === "image") {                       // Si el tipo de medio es image, se incrementa el contador de imágenes.
           result.totalImages++;
-        } else if (item.mediaType === "video") {
+        } else if (item.mediaType === "video") {                // Si el tipo de medio es video, se incrementa el contador de videos.
           result.totalVideos++;
         }
 
-        return result;
+        return result;                                          // Devuelve el acumulador para la siguiente iteración.
       },
       {
-        totalMedia: 0,
-        totalImages: 0,
-        totalVideos: 0,
+        totalMedia: 0,                                          // Inicializa el contador total de medios.
+        totalImages: 0,                                         // Inicializa el contador de imágenes.
+        totalVideos: 0,                                         // Inicializa el contador de videos.
       },
     );
 
@@ -193,6 +195,64 @@ export const getMedia = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "An unexpected error occurred while retrieving your media.",
+    });
+  }
+};
+
+/* -------- Toggle Favorite -------- */
+/**
+ * Alterna el estado de favorito de un medio del usuario autenticado.
+ * Requiere middleware de auth que exponga `req.user.id` y el parámetro de ruta `id`.
+ * Flujo: validar ObjectId -> buscar el medio por id y dueño -> invertir isFavorite -> guardar.
+ * Errores: 400 (ID inválido), 404 (medio no encontrado/no pertenece al usuario), 500 (fallo inesperado).
+ */
+export const toggleFavorite = async (req, res) => {
+  try {
+    // ID del medio recibido por parámetro de ruta.
+    const { id } = req.params;
+
+    // Valida que el ID tenga formato de ObjectId válido de MongoDB.
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "The provided media ID is invalid.",
+      });
+    }
+
+    // Busca el medio por ID asegurando que pertenezca al usuario autenticado.
+    const item = await Media.findOne({ _id: id, owner: req.user?.id });
+
+    // Si no existe o no pertenece al usuario, responde 404.
+    if (!item) {
+      return res.status(404).json({
+        success: false,
+        message: "The requested media could not be found.",
+      });
+    }
+
+    // Invierte el estado de favorito y persiste el cambio.
+    item.isFavorite = !item.isFavorite;
+    await item.save();
+
+    // Responde con el estado actualizado del medio.
+    return res.status(200).json({
+      success: true,
+      message: item.isFavorite
+        ? "Media added to favorites successfully."
+        : "Media removed from favorites successfully.",
+      media: item,
+    });
+  } catch (error) {
+    // Log en servidor para depuración; respuesta genérica al cliente.
+    console.error(
+      "Toggle Favorite Error:",
+      error?.stack || error?.message || error,
+    );
+
+    return res.status(500).json({
+      success: false,
+      message:
+        "An unexpected error occurred while updating the favorite status.",
     });
   }
 };
