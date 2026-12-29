@@ -1,7 +1,7 @@
 import { imagekit, toFile } from "../config/imageKit.js";
 import { imagekitUrlEndpoint, projectName } from "../config/env.js";
 import Media from "../models/Media.js";
-//import Album from "../models/Album.js";
+import Album from "../models/Album.js";
 import mongoose from "mongoose";
 
 /* -------- Upload Media -------- */
@@ -344,10 +344,21 @@ export const toggleTrash = async (req, res) => {
 };
 
 /* -------- Delete Media Permanently -------- */
+/**
+ * Elimina de forma permanente un medio que ya está en la papelera del usuario autenticado.
+ * Requiere middleware de auth que exponga `req.user.id` y el parámetro de ruta `id`.
+ * Flujo: validar ObjectId -> buscar medio por id, dueño y en papelera -> eliminar archivo en ImageKit
+ * (si existe fileId; si ImageKit responde 404 se continúa) -> quitar referencias del medio en álbumes
+ * -> eliminar el documento en MongoDB.
+ * Errores: 400 (ID inválido), 404 (medio no encontrado en papelera/no pertenece al usuario),
+ * 500 (fallo en ImageKit distinto de 404 o error inesperado).
+ */
 export const deleteMediaPermanent = async (req, res) => {
   try {
+    // ID del medio recibido por parámetro de ruta.
     const { id } = req.params;
 
+    // Valida que el ID tenga formato de ObjectId válido de MongoDB.
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -355,12 +366,14 @@ export const deleteMediaPermanent = async (req, res) => {
       });
     }
 
+    // Busca el medio por ID, dueño y estado de papelera (solo se permite borrar lo que ya está en trash).
     const item = await Media.findOne({
       _id: id,
       owner: req.user?.id,
       isTrash: true,
     });
 
+    // Si no existe, no pertenece al usuario o no está en papelera, responde 404.
     if (!item) {
       return res.status(404).json({
         success: false,
@@ -368,26 +381,31 @@ export const deleteMediaPermanent = async (req, res) => {
       });
     }
 
+    // Si el medio tiene fileId en ImageKit, intenta eliminar el archivo remoto.
     if (item.fileId) {
       try {
         await imagekit.files.delete(item.fileId);
       } catch (error1) {
+        // Si el archivo ya no existe en ImageKit, continúa con la limpieza en BD.
         if (error1?.status === 404) {
           console.warn(
             `[ImageKit] File not found. Continuing database cleanup: ${item.fileId}`,
           );
         } else {
+          // Para otros errores de ImageKit, se registra y se propaga para abortar la operación.
           console.error("[ImageKit] File deletion failed:", error1?.message);
           throw error1;
         }
       }
     }
 
+    // Elimina referencias al medio en cualquier álbum que lo contenga.
     await Album.updateMany(
       { photos: item._id },
       { $pull: { photos: item._id } },
     );
 
+    // Elimina definitivamente el documento del medio en MongoDB.
     await item.deleteOne();
 
     return res.status(200).json({
@@ -395,6 +413,7 @@ export const deleteMediaPermanent = async (req, res) => {
       message: "Media permanently deleted successfully.",
     });
   } catch (error) {
+    // Log en servidor para depuración; respuesta genérica al cliente.
     console.error(
       "Delete Media Permanently Error:",
       error?.stack || error?.message || error,
