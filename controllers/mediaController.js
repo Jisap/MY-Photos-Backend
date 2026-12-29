@@ -488,36 +488,51 @@ export const getStorageStats = async (req, res) => {
 };
 
 /* -------- Empty Trash -------- */
+/**
+ * Vacía la papelera del usuario autenticado, eliminando de forma permanente todos sus medios en papelera.
+ * Requiere middleware de auth que exponga `req.user.id`.
+ * Flujo: buscar medios con isTrash=true -> para cada uno, eliminar archivo en ImageKit (si responde 404
+ * se continúa con la limpieza; otros errores abortan) -> quitar referencias en álbumes -> borrar documento.
+ * Errores: 500 (fallo en ImageKit distinto de 404 o error inesperado).
+ */
 export const emptyTrash = async (req, res) => {
   try {
+    // Obtiene todos los medios en papelera que pertenecen al usuario autenticado.
     const trashedMedia = await Media.find({
       owner: req.user?.id,
       isTrash: true,
     });
 
+    // Procesa cada medio de forma secuencial para garantizar limpieza completa.
     for (const item of trashedMedia) {
       try {
+        // Elimina el archivo remoto en ImageKit usando su fileId.
         await imagekit.files.delete(item.fileId);
       } catch (error1) {
+        // Si el archivo ya no existe en ImageKit, continúa con la limpieza en BD.
         if (error1?.status === 404) {
           console.warn(
             `[ImageKit] File not found. Continuing database cleanup: ${item.fileId}`,
           );
         } else {
+          // Para otros errores de ImageKit, se registra y se propaga para abortar.
           console.error("[ImageKit] File deletion failed:", error1?.message);
 
           throw error1;
         }
       }
 
+      // Elimina las referencias al medio en los álbumes que lo contengan.
       await Album.updateMany(
         { photos: item._id },
         { $pull: { photos: item._id } },
       );
 
+      // Borra definitivamente el documento del medio en MongoDB.
       await item.deleteOne();
     }
 
+    // Responde indicando cuántos medios se eliminaron (o si la papelera ya estaba vacía).
     return res.status(200).json({
       success: true,
       message:
@@ -528,6 +543,7 @@ export const emptyTrash = async (req, res) => {
             : `Trash emptied successfully. ${trashedMedia.length} items removed.`,
     });
   } catch (error) {
+    // Log en servidor para depuración; respuesta genérica al cliente.
     console.error(
       "Empty Trash Error:",
       error?.stack || error?.message || error,
