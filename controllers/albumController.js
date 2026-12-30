@@ -263,10 +263,20 @@ export const getAlbumById = async (req, res) => {
 };
 
 /* -------- Delete Album -------- */
+/**
+ * Elimina un álbum del usuario autenticado.
+ * Requiere middleware de auth que exponga `req.user.id` y el parámetro de ruta `id`.
+ * Flujo: validar ObjectId -> buscar y eliminar el álbum por id y dueño ->
+ * responder éxito o 404 si no existe/no pertenece al usuario.
+ * Errores: 400 (ID inválido), 404 (álbum no encontrado/no pertenece al usuario),
+ * 500 (fallo inesperado).
+ */
 export const deleteAlbum = async (req, res) => {
   try {
+    // ID del álbum recibido por parámetro de ruta.
     const { id } = req.params;
 
+    // Valida que el ID tenga formato de ObjectId válido de MongoDB.
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -274,11 +284,13 @@ export const deleteAlbum = async (req, res) => {
       });
     }
 
+    // Busca y elimina en una sola operación, asegurando que el álbum pertenezca al usuario.
     const album = await Album.findOneAndDelete({
       _id: id,
       owner: req.user?.id,
     });
 
+    // Si no existe o no pertenece al usuario, responde 404.
     if (!album) {
       return res.status(404).json({
         success: false,
@@ -286,11 +298,13 @@ export const deleteAlbum = async (req, res) => {
       });
     }
 
+    // 200 OK: el álbum fue eliminado correctamente.
     return res.status(200).json({
       success: true,
       message: "Album deleted successfully.",
     });
   } catch (error) {
+    // Registramos el error en el servidor para depuración; respuesta genérica al cliente.
     console.error(
       "Delete Album Error:",
       error?.stack || error?.message || error,
