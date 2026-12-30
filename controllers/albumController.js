@@ -3,10 +3,23 @@ import mongoose from "mongoose";
 import Media from "../models/Media.js";
 
 /* -------- Create Album -------- */
+/**
+ * Crea un álbum para el usuario autenticado, con título, descripción opcional
+ * y una lista opcional de fotos a asociar.
+ * Requiere middleware de auth que exponga `req.user.id` (propietario del álbum).
+ * Flujo: validar el cuerpo -> validar y resolver photoIds (si se envían) ->
+ * verificar unicidad del título por usuario -> crear el álbum -> devolver el
+ * álbum poblado con owner y fotos.
+ * Errores: 400 (datos inválidos o fotos inexistentes/no disponibles),
+ * 409 (título duplicado para el mismo usuario), 500 (fallo inesperado).
+ */
 export const createAlbum = async (req, res) => {
   try {
+    // Extraemos los campos enviados en el cuerpo (JSON) de la solicitud.
     const { title, description, photoIds } = req.body;
 
+    // --- 1. Validación del título ---
+    // Debe ser un string; se usa trim() más abajo para rechazar valores en blanco.
     if (typeof title !== "string") {
       return res.status(400).json({
         success: false,
@@ -14,6 +27,7 @@ export const createAlbum = async (req, res) => {
       });
     }
 
+    // El título es obligatorio (no puede estar vacío ni contener solo espacios).
     if (!title.trim()) {
       return res.status(400).json({
         success: false,
@@ -21,9 +35,13 @@ export const createAlbum = async (req, res) => {
       });
     }
 
+    // Lista final de IDs de fotos válidas que se asociarán al álbum.
     let validPhotos = [];
 
+    // --- 2. Validación y resolución de photoIds (opcional) ---
+    // Si el cliente envía photoIds, se valida su formato y existencia antes de asociarlas.
     if (photoIds !== undefined) {
+      // photoIds debe ser un arreglo.
       if (!Array.isArray(photoIds)) {
         return res.status(400).json({
           success: false,
@@ -31,6 +49,7 @@ export const createAlbum = async (req, res) => {
         });
       }
 
+      // Cada elemento debe ser un string (ID en formato texto).
       if (photoIds.some((photoId) => typeof photoId !== "string")) {
         return res.status(400).json({
           success: false,
@@ -38,6 +57,7 @@ export const createAlbum = async (req, res) => {
         });
       }
 
+      // Cada ID debe ser un ObjectId válido de MongoDB.
       if (
         photoIds.some((photoId) => !mongoose.Types.ObjectId.isValid(photoId))
       ) {
@@ -47,14 +67,17 @@ export const createAlbum = async (req, res) => {
         });
       }
 
+      // Eliminamos duplicados para evitar referencias repetidas en el álbum.
       const uniquePhotoIds = [...new Set(photoIds)];
 
+      // Buscamos solo medios que pertenezcan al usuario y no estén en papelera.
       const foundPhotos = await Media.find({
         _id: { $in: uniquePhotoIds },
         owner: req.user?.id,
         isTrash: false,
       }).select("_id");
 
+      // Si falta alguno, se rechaza la petición para no asociar fotos inválidas/ajenas.
       if (foundPhotos.length !== uniquePhotoIds.length) {
         return res.status(400).json({
           success: false,
@@ -63,9 +86,13 @@ export const createAlbum = async (req, res) => {
         });
       }
 
+      // Usamos los IDs únicos ya validados para crear el álbum.
       validPhotos = uniquePhotoIds;
     }
 
+    // --- 3. Verificación de unicidad del título (por usuario) ---
+    // Escapamos caracteres especiales de regex para comparar el título de forma literal,
+    // y usamos la opción "i" para que la comparación sea case-insensitive.
     const escapedTitle = title.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
     const existingAlbum = await Album.findOne({
@@ -73,6 +100,7 @@ export const createAlbum = async (req, res) => {
       owner: req.user?.id,
     });
 
+    // 409 Conflict: ya existe un álbum con el mismo título para este usuario.
     if (existingAlbum) {
       return res.status(409).json({
         success: false,
@@ -80,6 +108,8 @@ export const createAlbum = async (req, res) => {
       });
     }
 
+    // --- 4. Creación del álbum ---
+    // Se guarda el título/descripcion normalizados y las fotos validadas (si las hay).
     const album = await Album.create({
       title: title.trim(),
       description: typeof description === "string" ? description.trim() : "",
@@ -87,6 +117,8 @@ export const createAlbum = async (req, res) => {
       photos: validPhotos,
     });
 
+    // --- 5. Carga del álbum creado con datos relacionados ---
+    // Se popula owner (datos básicos) y photos (solo no-trash, campos útiles para UI).
     const populated = await Album.findById(album._id)
       .populate("owner", "name email")
       .populate({
@@ -95,6 +127,7 @@ export const createAlbum = async (req, res) => {
         select: "thumbnailUrl url mediaType title",
       });
 
+    // 201 Created: devuelve el álbum (poblado si está disponible) y un mensaje acorde.
     return res.status(201).json({
       success: true,
       message:
@@ -104,6 +137,7 @@ export const createAlbum = async (req, res) => {
       album: populated || album,
     });
   } catch (error) {
+    // Registramos el error en el servidor para depuración, sin exponer detalles internos al cliente.
     console.error(
       "Create Album Error:",
       error?.stack || error?.message || error,
