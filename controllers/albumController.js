@@ -200,10 +200,20 @@ export const getMyAlbums = async (req, res) => {
 };
 
 /* -------- Get Album By ID -------- */
+/**
+ * Obtiene un álbum por su ID para el usuario autenticado.
+ * Requiere middleware de auth que exponga `req.user.id` y el parámetro de ruta `id`.
+ * Flujo: validar ObjectId -> buscar el álbum por id y dueño -> poblar owner y
+ * fotos (solo no-trash, ordenadas por fecha desc) -> devolver el álbum.
+ * Errores: 400 (ID inválido), 404 (álbum no encontrado/no pertenece al usuario),
+ * 500 (fallo inesperado).
+ */
 export const getAlbumById = async (req, res) => {
   try {
+    // ID del álbum recibido por parámetro de ruta.
     const { id } = req.params;
 
+    // Valida que el ID tenga formato de ObjectId válido de MongoDB.
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -211,8 +221,12 @@ export const getAlbumById = async (req, res) => {
       });
     }
 
+    // Busca el álbum por ID asegurando que pertenezca al usuario autenticado,
+    // e incluye datos relacionados útiles para la UI.
     const album = await Album.findOne({ _id: id, owner: req.user?.id })
+      // Incluye datos básicos del propietario.
       .populate("owner", "name email")
+      // Incluye las fotos del álbum (excluye papelera) ordenadas por más recientes primero.
       .populate({
         path: "photos",
         match: { isTrash: false },
@@ -220,6 +234,7 @@ export const getAlbumById = async (req, res) => {
       })
       .sort({ updatedAt: -1 });
 
+    // Si no existe o no pertenece al usuario, responde 404.
     if (!album) {
       return res.status(404).json({
         success: false,
@@ -227,12 +242,14 @@ export const getAlbumById = async (req, res) => {
       });
     }
 
+    // 200 OK: devuelve el álbum encontrado.
     return res.status(200).json({
       success: true,
       message: "Album retrieved successfully.",
       album,
     });
   } catch (error) {
+    // Registramos el error en el servidor para depuración; respuesta genérica al cliente.
     console.error(
       "Get Album By ID Error:",
       error?.stack || error?.message || error,
