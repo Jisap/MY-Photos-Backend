@@ -151,17 +151,29 @@ export const createAlbum = async (req, res) => {
 };
 
 /* -------- Get My Albums -------- */
+/**
+ * Obtiene los álbumes del usuario autenticado.
+ * Requiere middleware de auth que exponga `req.user.id`.
+ * Flujo: consultar álbumes por dueño -> poblar owner y fotos (solo no-trash)
+ * -> ordenar por última actualización (desc) -> devolver lista y conteo.
+ * Errores: 500 (fallo inesperado al consultar los álbumes).
+ */
 export const getMyAlbums = async (req, res) => {
   try {
+    // Busca todos los álbumes del usuario autenticado, incluyendo datos útiles para la UI.
     const albums = await Album.find({ owner: req.user?.id })
+      // Incluye datos básicos del propietario (sin exponer campos sensibles).
       .populate("owner", "name email")
+      // Incluye las fotos del álbum, filtrando las que están en papelera.
       .populate({
         path: "photos",
         match: { isTrash: false },
         select: "thumbnailUrl url mediaType title",
       })
+      // Ordena por fecha de actualización (más recientes primero).
       .sort({ updatedAt: -1 });
 
+    // 200 OK: devuelve la lista (posiblemente vacía) y el total de álbumes.
     return res.status(200).json({
       success: true,
       message:
@@ -174,6 +186,7 @@ export const getMyAlbums = async (req, res) => {
       albums,
     });
   } catch (error) {
+    // Registramos el error en el servidor para depuración; respuesta genérica al cliente.
     console.error(
       "Get My Albums Error:",
       error?.stack || error?.message || error,
