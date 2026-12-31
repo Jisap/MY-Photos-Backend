@@ -450,10 +450,22 @@ export const addPhotosToAlbum = async (req, res) => {
 };
 
 /* -------- Remove Photos From Album -------- */
+/**
+ * Quita una foto de un álbum existente del usuario autenticado (sin eliminar el medio).
+ * Requiere middleware de auth que exponga `req.user.id` y los parámetros de ruta
+ * `id` (álbum) y `photoId` (foto a desasociar).
+ * Flujo: validar ambos ObjectId -> buscar el álbum por id y dueño -> comprobar
+ * que la foto esté asociada -> filtrar su referencia -> guardar -> devolver el álbum.
+ * Errores: 400 (ID de álbum o de foto inválidos), 404 (álbum no encontrado/no
+ * pertenece al usuario, o foto no asociada al álbum), 500 (fallo inesperado).
+ */
 export const removePhotosFromAlbum = async (req, res) => {
   try {
+    // IDs del álbum y de la foto recibidos por parámetro de ruta.
     const { id, photoId } = req.params;
 
+    // --- 1. Validación de ObjectIds ---
+    // Valida que el ID del álbum tenga formato de ObjectId válido de MongoDB.
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -461,6 +473,7 @@ export const removePhotosFromAlbum = async (req, res) => {
       });
     }
 
+    // Valida que el ID de la foto tenga formato de ObjectId válido de MongoDB.
     if (!mongoose.Types.ObjectId.isValid(photoId)) {
       return res.status(400).json({
         success: false,
@@ -468,8 +481,11 @@ export const removePhotosFromAlbum = async (req, res) => {
       });
     }
 
+    // --- 2. Búsqueda del álbum (por id y dueño) ---
+    // Busca el álbum asegurando que pertenezca al usuario autenticado.
     const album = await Album.findOne({ _id: id, owner: req.user?.id });
 
+    // Si no existe o no pertenece al usuario, responde 404.
     if (!album) {
       return res.status(404).json({
         success: false,
@@ -477,8 +493,11 @@ export const removePhotosFromAlbum = async (req, res) => {
       });
     }
 
+    // --- 3. Verificación y eliminación de la referencia ---
+    // Normalizamos a string para comparar los ObjectId del array con `photoId`.
     const photoExists = album.photos.some((p) => p.toString() === photoId);
 
+    // Si la foto no está en el álbum, responde 404 en lugar de guardar sin cambios.
     if (!photoExists) {
       return res.status(404).json({
         success: false,
@@ -486,16 +505,20 @@ export const removePhotosFromAlbum = async (req, res) => {
       });
     }
 
+    // Excluimos solo la referencia a la foto indicada, conservando las demás.
     album.photos = album.photos.filter((p) => p.toString() !== photoId);
 
+    // Persistimos la lista actualizada de fotos del álbum.
     await album.save();
 
+    // 200 OK: devuelve el álbum actualizado.
     return res.status(200).json({
       success: true,
       message: "Photo removed from the album successfully.",
       album,
     });
   } catch (error) {
+    // Registramos el error en el servidor para depuración; respuesta genérica al cliente.
     console.error(
       "Remove Photos From Album Error:",
       error?.stack || error?.message || error,
