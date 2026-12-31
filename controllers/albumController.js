@@ -318,10 +318,23 @@ export const deleteAlbum = async (req, res) => {
 };
 
 /* -------- Add Photos To Album -------- */
+/**
+ * Añade una o varias fotos a un álbum existente del usuario autenticado.
+ * Requiere middleware de auth que exponga `req.user.id` y el parámetro de ruta `id`.
+ * Espera en el body: `photoIds` (arreglo no vacío de IDs de medios en formato string).
+ * Flujo: validar ObjectId -> validar photoIds -> buscar el álbum por id y dueño ->
+ * verificar que las fotos existan, pertenezcan al usuario y no estén en papelera ->
+ * fusionar sin duplicados con las fotos actuales -> guardar -> devolver el álbum
+ * poblado con fotos (solo no-trash).
+ * Errores: 400 (ID o photoIds inválidos, fotos inexistentes/no disponibles/ajenas),
+ * 404 (álbum no encontrado/no pertenece al usuario), 500 (fallo inesperado).
+ */
 export const addPhotosToAlbum = async (req, res) => {
   try {
+    // ID del álbum recibido por parámetro de ruta.
     const { id } = req.params;
 
+    // Valida que el ID tenga formato de ObjectId válido de MongoDB.
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -329,8 +342,11 @@ export const addPhotosToAlbum = async (req, res) => {
       });
     }
 
+    // --- 1. Validación de photoIds ---
+    // Extraemos la lista de IDs del cuerpo (JSON); se usa `|| {}` para tolerar un body ausente.
     const { photoIds } = req.body || {};
 
+    // photoIds debe ser un arreglo.
     if (!Array.isArray(photoIds)) {
       return res.status(400).json({
         success: false,
@@ -338,6 +354,7 @@ export const addPhotosToAlbum = async (req, res) => {
       });
     }
 
+    // Debe incluir al menos una foto para evitar una actualización vacía.
     if (photoIds.length === 0) {
       return res.status(400).json({
         success: false,
@@ -345,6 +362,7 @@ export const addPhotosToAlbum = async (req, res) => {
       });
     }
 
+    // Cada elemento debe ser un string (ID en formato texto).
     if (photoIds.some((photoId) => typeof photoId !== "string")) {
       return res.status(400).json({
         success: false,
@@ -352,6 +370,7 @@ export const addPhotosToAlbum = async (req, res) => {
       });
     }
 
+    // Cada ID debe ser un ObjectId válido de MongoDB.
     if (photoIds.some((photoId) => !mongoose.Types.ObjectId.isValid(photoId))) {
       return res.status(400).json({
         success: false,
@@ -359,8 +378,11 @@ export const addPhotosToAlbum = async (req, res) => {
       });
     }
 
+    // --- 2. Búsqueda del álbum (por id y dueño) ---
+    // Busca el álbum asegurando que pertenezca al usuario autenticado.
     const album = await Album.findOne({ _id: id, owner: req.user?.id });
 
+    // Si no existe o no pertenece al usuario, responde 404.
     if (!album) {
       return res.status(404).json({
         success: false,
@@ -368,14 +390,18 @@ export const addPhotosToAlbum = async (req, res) => {
       });
     }
 
+    // --- 3. Validación y resolución de las fotos ---
+    // Eliminamos duplicados para no consultar referencias repetidas.
     const uniquePhotoIds = [...new Set(photoIds)];
 
+    // Buscamos solo medios que pertenezcan al usuario y no estén en papelera.
     const validPhotos = await Media.find({
       _id: { $in: uniquePhotoIds },
       owner: req.user?.id,
       isTrash: false,
     }).select("_id");
 
+    // Si falta alguno, se rechaza la petición para no asociar fotos inválidas/ajenas.
     if (validPhotos.length !== uniquePhotoIds.length) {
       return res.status(400).json({
         success: false,
@@ -384,25 +410,33 @@ export const addPhotosToAlbum = async (req, res) => {
       });
     }
 
+    // --- 4. Actualización del álbum ---
+    // Fusionamos las fotos ya asociadas con las nuevas, normalizando a string y
+    // usando un Set para evitar referencias duplicadas en el álbum.
     const updatedPhotos = Array.from(
       new Set([...album.photos.map((p) => p.toString()), ...photoIds]),
     );
 
+    // Asignamos la lista resultante y persistimos los cambios.
     album.photos = updatedPhotos;
 
     await album.save();
 
+    // --- 5. Carga del álbum actualizado con datos relacionados ---
+    // Se popula photos filtrando las que están en papelera.
     const populated = await Album.findById(id).populate({
       path: "photos",
       match: { isTrash: false },
     });
 
+    // 200 OK: devuelve el álbum actualizado con las fotos disponibles.
     return res.status(200).json({
       success: true,
       message: "Media added to the album successfully.",
       album: populated,
     });
   } catch (error) {
+    // Registramos el error en el servidor para depuración; respuesta genérica al cliente.
     console.error(
       "Add Photos To Album Error:",
       error?.stack || error?.message || error,
@@ -414,3 +448,4 @@ export const addPhotosToAlbum = async (req, res) => {
     });
   }
 };
+
