@@ -455,7 +455,8 @@ export const addPhotosToAlbum = async (req, res) => {
  * Requiere middleware de auth que exponga `req.user.id` y los parámetros de ruta
  * `id` (álbum) y `photoId` (foto a desasociar).
  * Flujo: validar ambos ObjectId -> buscar el álbum por id y dueño -> comprobar
- * que la foto esté asociada -> filtrar su referencia -> guardar -> devolver el álbum.
+ * que la foto esté asociada -> filtrar su referencia -> guardar -> devolver el
+ * álbum con `photos` pobladas (objetos Media, excluyendo papelera).
  * Errores: 400 (ID de álbum o de foto inválidos), 404 (álbum no encontrado/no
  * pertenece al usuario, o foto no asociada al álbum), 500 (fallo inesperado).
  */
@@ -511,11 +512,20 @@ export const removePhotosFromAlbum = async (req, res) => {
     // Persistimos la lista actualizada de fotos del álbum.
     await album.save();
 
-    // 200 OK: devuelve el álbum actualizado.
+    // --- 4. Carga del álbum actualizado con datos relacionados ---
+    // Poblamos `photos` como documentos Media (la UI espera _id, url, thumbnailUrl...)
+    // excluyendo papelera y ordenados por más recientes primero, igual que getAlbumById.
+    const populated = await Album.findById(id).populate({
+      path: "photos",
+      match: { isTrash: false },
+      options: { sort: { createdAt: -1 } },
+    });
+
+    // 200 OK: devuelve el álbum actualizado con las fotos disponibles.
     return res.status(200).json({
       success: true,
       message: "Photo removed from the album successfully.",
-      album,
+      album: populated,
     });
   } catch (error) {
     // Registramos el error en el servidor para depuración; respuesta genérica al cliente.
