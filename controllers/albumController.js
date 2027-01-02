@@ -451,12 +451,21 @@ export const addPhotosToAlbum = async (req, res) => {
 
 /* -------- Remove Photos From Album -------- */
 /**
- * Quita una foto de un álbum existente del usuario autenticado (sin eliminar el medio).
- * Requiere middleware de auth que exponga `req.user.id` y los parámetros de ruta
- * `id` (álbum) y `photoId` (foto a desasociar).
+ * Quita UNA foto de un álbum existente del usuario autenticado (sin eliminar el medio
+ * de la colección Media; solo desasocia su referencia de `album.photos`).
+ * Ruta: DELETE /api/albums/:id/photos/:photoId (a pesar del nombre del controlador en
+ * plural, recibe un único `photoId` por llamada, no un array). Requiere `requireAuth`
+ * previo (`req.user.id`, errores 401/500 antes del controlador).
  * Flujo: validar ambos ObjectId -> buscar el álbum por id y dueño -> comprobar
- * que la foto esté asociada -> filtrar su referencia -> guardar -> devolver el
- * álbum con `photos` pobladas (objetos Media, excluyendo papelera).
+ * que la foto esté asociada -> filtrar su referencia -> `album.save()` -> volver a
+ * buscar con `Album.findById` y devolver el álbum con `photos` pobladas (documentos
+ * Media completos, sin `select` de campos, excluyendo `isTrash: true` y ordenados por
+ * `createdAt` desc, igual que `getAlbumById`, a diferencia de `addPhotosToAlbum` que
+ * en su populate no ordena por `createdAt`).
+ * Nota de concurrencia: modifica el array en memoria y guarda con `album.save()` sobre el
+ * documento leído (no un `$pull` atómico por operación). Por eso el cliente (`AlbumDetailPage`)
+ * hace el quitar-en-lote en serie (`for...of`) para evitar escrituras simultáneas sobre el
+ * mismo álbum, mientras que papelera/favorito sí las paraleliza con `Promise.allSettled`.
  * Errores: 400 (ID de álbum o de foto inválidos), 404 (álbum no encontrado/no
  * pertenece al usuario, o foto no asociada al álbum), 500 (fallo inesperado).
  */
