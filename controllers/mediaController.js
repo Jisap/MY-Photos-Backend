@@ -148,7 +148,9 @@ export const getMedia = async (req, res) => {
     // Búsqueda opcional por texto: título u objetos detectados 
     // (regex, sin mayús/minús).
     if (q && typeof q === "string" && q.trim()) {             // Si q es un string no vacío, se filtra por título u objetos detectados.
-      const searchTerm = q.trim();                            // Elimina espacios en blanco del string de búsqueda.
+      // Escapa metacaracteres de regex para que búsquedas literales como "a+b" o "(1)"
+      // se traten como texto plano y no provoquen un RegexParseError (500) en MongoDB.
+      const searchTerm = q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
       filter.$or = [                                          // $or: operador lógico que permite buscar en múltiples campos.
         { title: { $regex: searchTerm, $options: "i" } },     // Busca el término en el título (i = case-insensitive).
